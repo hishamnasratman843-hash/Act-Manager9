@@ -2735,6 +2735,17 @@ async function actUnpackImages(uid, value) {
 window.actFetchImage = ref => (currentUser && currentUser.uid) ? actDownloadImage(currentUser.uid, encodeURIComponent(ref)) : Promise.resolve("");
 window.actImages = { pack: actPackImages, unpack: actUnpackImages };
 
+async function actRetryNetwork(run) {
+    for (let attempt = 1; ; attempt++) {
+        try { return await run(); }
+        catch (error) {
+            if (!error || error.code !== "auth/network-request-failed") throw error;
+            if (attempt >= 3) throw Object.assign(new Error("مفيش اتصال بسيرفر التسجيل. اتأكد من النت، واقفل الـ VPN أو مانع الإعلانات، وجرب تاني."), { code: error.code });
+            await new Promise(resolve => setTimeout(resolve, attempt * 1500));
+        }
+    }
+}
+
 async function syncUserDataWithCloud(user) {
 
     if (!user || !user.uid) {
@@ -20107,6 +20118,20 @@ saveUserDataToCloud(key, value);
 
                     selectedPhoto = canvas.toDataURL("image/jpeg", 0.78);
                     photoPreview.src = selectedPhoto;
+
+                    // حفظ الصورة فورًا من غير ما تستنى زر الحفظ
+                    try {
+                        const key = getProfileKey();
+                        const value = JSON.stringify(Object.assign(readProfile(), { photo: selectedPhoto }));
+                        localStorage.setItem(key, value);
+                        saveUserDataToCloud(key, value);
+                        originalProfile.photo = selectedPhoto;
+                        const top = document.getElementById("top-profile-photo");
+                        if (top) top.src = selectedPhoto;
+                    } catch (error) {
+                        console.error("Account photo save error:", error);
+                        alert("تعذر حفظ الصورة.");
+                    }
                 };
 
                 image.onerror = function () {
@@ -21947,7 +21972,7 @@ document.documentElement.classList.toggle(
   $('act-training-finance-cancel')?.addEventListener('click',()=>conceal(financePanel));
   $('act-training-finance-cancel-bottom')?.addEventListener('click',()=>conceal(financePanel));
   $('act-training-trainer-photo')?.addEventListener('change',()=>{const f=$('act-training-trainer-photo').files?.[0];if(!f)return;if(!f.type.startsWith('image/')||f.size>8*1024*1024){alert('اختر صورة واضحة لا تتجاوز 8 ميجابايت.');$('act-training-trainer-photo').value='';return;}const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas'),scale=Math.min(1,420/Math.max(im.width,im.height));c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));c.getContext('2d').drawImage(im,0,0,c.width,c.height);trainerPhotoData=c.toDataURL('image/jpeg',.68);$('act-training-trainer-photo-preview').innerHTML=`<img src="${trainerPhotoData}" alt="معاينة صورة المدرب">`;};im.src=String(r.result);};r.readAsDataURL(f);});
-  $('act-training-trainer-form')?.addEventListener('submit',async e=>{e.preventDefault();const uid=ownerUid();if(!uid||!trainingAuth){alert('يجب تسجيل دخول صاحب البرنامج أولًا.');return;}const username=$('act-training-trainer-username').value.trim().toLowerCase(),password=$('act-training-trainer-password').value; if(!/^[a-z0-9._-]{3,40}$/.test(username)){alert('اسم المستخدم يجب أن يتكون من 3 إلى 40 حرفًا إنجليزيًا أو رقمًا.');return;}const btn=e.submitter;if(btn)btn.disabled=true;try{const exists=await getDocs(query(collection(db,'actTrainingTrainers'),where('ownerUid','==',uid),where('username','==',username)));if(!exists.empty)throw new Error('اسم المستخدم مستخدم بالفعل. اختر اسمًا آخر.');const cred=await createUserWithEmailAndPassword(trainingAuth,trainerEmailForUsername(username),password);const id=cred.user.uid;const profile={ownerUid:uid,username,name:$('act-training-trainer-name').value.trim(),phone:$('act-training-trainer-phone').value.trim(),nationalId:$('act-training-trainer-national').value.trim(),photo:trainerPhotoData,specialty:$('act-training-trainer-specialty').value.trim(),salary:Number($('act-training-trainer-salary').value)||0,notes:$('act-training-trainer-notes').value.trim(),createdAt:new Date().toISOString()};await setDoc(trainerRef(id),profile);await signOut(trainingAuth);e.target.reset();trainerPhotoData='';$('act-training-trainer-photo-preview').textContent='لم يتم اختيار صورة';$('act-training-trainer-salary').value='0';alert('تم إنشاء حساب المدرب. أعطه اسم المستخدم وكلمة المرور التي حددتها له.');await loadTrainers();}catch(err){console.error('Create trainer error',err);alert(err.code==='auth/email-already-in-use'?'اسم المستخدم مستخدم بالفعل.':'تعذر إنشاء الحساب: '+(err.message||err));}finally{if(btn)btn.disabled=false;}});
+  $('act-training-trainer-form')?.addEventListener('submit',async e=>{e.preventDefault();const uid=ownerUid();if(!uid||!trainingAuth){alert('يجب تسجيل دخول صاحب البرنامج أولًا.');return;}const username=$('act-training-trainer-username').value.trim().toLowerCase(),password=$('act-training-trainer-password').value; if(!/^[a-z0-9._-]{3,40}$/.test(username)){alert('اسم المستخدم يجب أن يتكون من 3 إلى 40 حرفًا إنجليزيًا أو رقمًا.');return;}const btn=e.submitter;if(btn)btn.disabled=true;try{const exists=await getDocs(query(collection(db,'actTrainingTrainers'),where('ownerUid','==',uid),where('username','==',username)));if(!exists.empty)throw new Error('اسم المستخدم مستخدم بالفعل. اختر اسمًا آخر.');const cred=await actRetryNetwork(() => createUserWithEmailAndPassword(trainingAuth,trainerEmailForUsername(username),password));const id=cred.user.uid;const profile={ownerUid:uid,username,name:$('act-training-trainer-name').value.trim(),phone:$('act-training-trainer-phone').value.trim(),nationalId:$('act-training-trainer-national').value.trim(),photo:trainerPhotoData,specialty:$('act-training-trainer-specialty').value.trim(),salary:Number($('act-training-trainer-salary').value)||0,notes:$('act-training-trainer-notes').value.trim(),createdAt:new Date().toISOString()};await setDoc(trainerRef(id),profile);await signOut(trainingAuth);e.target.reset();trainerPhotoData='';$('act-training-trainer-photo-preview').textContent='لم يتم اختيار صورة';$('act-training-trainer-salary').value='0';alert('تم إنشاء حساب المدرب. أعطه اسم المستخدم وكلمة المرور التي حددتها له.');await loadTrainers();}catch(err){console.error('Create trainer error',err);alert(err.code==='auth/email-already-in-use'?'اسم المستخدم مستخدم بالفعل.':'تعذر إنشاء الحساب: '+(err.message||err));}finally{if(btn)btn.disabled=false;}});
   $('act-training-trainer-search')?.addEventListener('input',loadTrainers);
   $('act-training-trainers-list')?.addEventListener('click',async e=>{const enter=e.target.closest('[data-training-enter]');if(!enter)return;const id=enter.dataset.trainingEnter;const snap=await getDoc(trainerRef(id));if(!snap.exists()){alert('حساب المدرب غير موجود.');return;}const profile={id,...snap.data()};const password=window.prompt(`تأكيد هوية المدرب: ${profile.name||profile.username}\nليفتح المدرب ملفه، يجب أن يدخل كلمة مروره بنفسه.`);if(password===null)return;if(!password){alert('يجب إدخال كلمة المرور للتحقق.');return;}enter.disabled=true;try{if(trainingAuth.currentUser)await signOut(trainingAuth);const credential=await window.actSec.signIn(trainerEmailForUsername(profile.username), () => signInWithEmailAndPassword(trainingAuth,trainerEmailForUsername(profile.username),password));if(credential.user.uid!==id)throw new Error('بيانات الحساب لا تطابق هذا المدرب.');await signOut(trainingAuth);trainerProfile=profile;ownerMode=true;await loadTrainerWorkspace();}catch(err){try{if(trainingAuth.currentUser)await signOut(trainingAuth);}catch(_){}console.error('Trainer identity verification failed',err);alert(err.code==='auth/invalid-credential'||err.code==='auth/wrong-password'||err.code==='auth/user-not-found'?'كلمة المرور غير صحيحة. لن يتم فتح ملف المدرب.':'تعذر التحقق من هوية المدرب: '+(err.message||err));}finally{enter.disabled=false;}});
   $('act-training-login-form')?.addEventListener('submit',async e=>{e.preventDefault();try{const username=$('act-training-login-username').value.trim().toLowerCase();const cred=await window.actSec.signIn(trainerEmailForUsername(username), () => signInWithEmailAndPassword(trainingAuth,trainerEmailForUsername(username),$('act-training-login-password').value));const snap=await getDoc(doc(trainingDb,'actTrainingTrainers',cred.user.uid));if(!snap.exists()||snap.data().username!==username){await signOut(trainingAuth);throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');}trainerProfile={id:cred.user.uid,...snap.data()};ownerMode=false;await loadTrainerWorkspace();}catch(err){alert('تعذر تسجيل الدخول: '+(err.code==='auth/invalid-credential'?'اسم المستخدم أو كلمة المرور غير صحيحة.':(err.message||err)));}});
